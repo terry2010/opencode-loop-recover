@@ -84,6 +84,20 @@ export function readPluginOptions(text: string): Record<string, unknown> {
 }
 
 /**
+ * 配置文件文本里是否存在本包 entry——rpc 写前的存在性守卫用。
+ * entry 在层叠配置其他文件（项目级/托管层/追加文件）时全局文件里没有，
+ * 那时往全局文件创建 npm entry 会制造 duplicate——必须拒绝而不是"帮倒忙"。
+ */
+export function hasOwnEntry(text: string): boolean {
+  const errors: ParseError[] = []
+  const config: unknown = parse(text, errors, { allowTrailingComma: true })
+  if (errors.length || typeof config !== 'object' || config === null || Array.isArray(config)) return false
+  const plugins = (config as Record<string, unknown>).plugins
+  if (!Array.isArray(plugins)) return false
+  return plugins.some((entry) => isOwnSpec(entrySpec(entry)))
+}
+
+/**
  * 在配置文件文本上应用 options 补丁，返回新文本。
  * 找不到本包 entry 时追加 { package, options }；plugins 字段非法或文档不是对象时抛错。
  */

@@ -3,3 +3,4 @@ dist/
 docs/code/
 *.tgz
 .DS_Store
+gui/init.js

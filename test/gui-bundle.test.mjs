@@ -1,101 +1,133 @@
+/** Psychoscript GUI bundle + RPC 写回测试（opencode ≥ 2.6 时代）。
+ *
+ * 四层：
+ *  1. Host.resolve 入口解析——./gui-experimental → gui/plugin.toml 识别为 psychoscript
+ *  2. bundle 卫生——无 Symbol(、无 node: require、CJS 形态、外部引用只有 @opencode/*
+ *  3. bundle 求值——mock 宿主模块评估，defineWindow 捕获 setup，mock ctx 驱动出
+ *     AddSettingsPage 注册与 render 调用（真实跑渲染代码路径）
+ *  4. RPC 写回——registerLoopRecoverRpc 的 setOptions/getOptions 对临时
+ *     OPENCODE_CONFIG_DIR 真实写盘（保注释补丁+原子写）
+ */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { createRequire } from 'node:module'
 import { Host } from '@opencode/plugin/host'
+import { registerLoopRecoverRpc } from '../src/rpc.ts'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
-const bundlePath = join(root, 'dist', 'gui-experimental.cjs')
+const bundlePath = join(root, 'gui', 'init.js')
 
-/** 桌面宿主提供给插件 bundle 的模块（window + main + shared）。 */
-const PROVIDED = new Set([
-  'effect',
-  '@opencode/plugin/gui',
-  '@opencode/plugin/gui/main',
-  '@opencode/plugin/rpc',
-  '@opencode/schema/rpc',
-  '@opencode/client',
-  '@opencode/client/effect',
-  '@opencode/client/solid',
-  '@opencode/plugin/gui/file',
-  '@opencode/plugin/gui/review',
-  '@opencode/plugin/gui/browser',
-  'electron',
-  'solid-js',
-  'solid-js/web',
-  'solid-js/store',
-])
-
-// 桌面宿主为对端进程模块注入 inert placeholder：任意属性读取/调用/构造都可放行。
-const anything = new Proxy(function () {}, {
-  get: (target, prop) => (typeof prop === 'symbol' ? undefined : anything),
-  apply: () => anything,
-  construct: () => anything,
+test('Host.resolve 识别 server + psychoscript gui 入口', () => {
+  const entrypoints = Host.resolve({ directory: root })
+  assert.ok(entrypoints.server?.endsWith('dist/server.js'), `server: ${entrypoints.server}`)
+  assert.equal(entrypoints.gui?.format, 'psychoscript', `gui format: ${entrypoints.gui?.format ?? entrypoints.guiError}`)
+  assert.ok(entrypoints.gui?.manifest?.endsWith('gui/plugin.toml'), `manifest: ${entrypoints.gui?.manifest}`)
 })
 
-/**
- * 模拟宿主 evaluatePluginBundle：CJS 文本 + 模块注册表。
- * node:* 返回真实模块（main 进程真实可用），其余 provided 模块给 placeholder。
- */
+test('bundle 卫生：无 Symbol(、无 node:、CJS、外部引用只有 @opencode/*', () => {
+  assert.ok(existsSync(bundlePath), 'gui/init.js 不存在——先跑 npm run build')
+  const code = readFileSync(bundlePath, 'utf8')
+  assert.ok(!code.includes('Symbol('), 'Psychoscript 引擎只允许 4 个 well-known symbol')
+  assert.ok(!/require\("node:/.test(code) && !/require\('node:/.test(code), 'node: 内置在沙盒不存在')
+  const required = [...code.matchAll(/require\(["']([^"']+)["']\)/g)].map((m) => m[1])
+  for (const id of new Set(required)) {
+    assert.ok(id === '@opencode/plugin' || id === '@opencode/ui', `意外外部引用: ${id}`)
+  }
+})
+
+/** 模拟宿主：评估 bundle，捕获 setup，驱动注册与渲染。 */
 function evaluateBundle() {
-  const guiStub = new Proxy(
-    {
-      Plugin: { define: (definition) => definition },
-      Ipc: { define: (spec) => ({ kind: 'ipc', ...spec }) },
-      SettingsPage: { kind: 'registry' },
+  const definitions = { setup: null }
+  const pluginStub = {
+    defineWindow: (setup) => {
+      definitions.setup = setup
+      return { kind: 'window-plugin' }
     },
-    { get: (target, prop) => (prop in target ? target[prop] : anything) },
-  )
-  const require = createRequire(import.meta.url)
+  }
+  // ui.* 构造器全部返回可识别的 plain 节点
+  const uiStub = new Proxy({}, {
+    get: (target, prop) => {
+      if (typeof prop === 'symbol') return undefined
+      return (...args) => ({ __ui: String(prop), args })
+    },
+  })
   const moduleObj = { exports: {} }
   new Function('module', 'exports', 'require', readFileSync(bundlePath, 'utf8'))(
     moduleObj,
     moduleObj.exports,
     (id) => {
-      if (id === '@opencode/plugin/gui') return guiStub
-      if (id.startsWith('node:')) return require(id)
-      return anything
+      if (id === '@opencode/plugin') return pluginStub
+      if (id === '@opencode/ui') return uiStub
+      throw new Error(`unexpected require: ${id}`)
     },
   )
-  return moduleObj.exports.default
+  return definitions
 }
 
-test('Host.resolve 把包识别为带 server + gui 入口', () => {
-  const entrypoints = Host.resolve({ directory: root })
-  assert.ok(entrypoints.server?.endsWith('dist/server.js'), `server: ${entrypoints.server}`)
-  assert.ok(entrypoints.gui?.endsWith('dist/gui-experimental.cjs'), `gui: ${entrypoints.gui}`)
-})
-
-test('bundle 的外部 require 全部是宿主提供的模块', () => {
-  const code = readFileSync(bundlePath, 'utf8')
-  const required = [...code.matchAll(/require\("([^"]+)"\)/g)].map((m) => m[1])
-  assert.ok(required.length > 0, 'bundle 应有外部 require')
-  for (const id of new Set(required)) {
-    assert.ok(PROVIDED.has(id) || id.startsWith('node:'), `bundle 引用了宿主不提供的模块: ${id}`)
-  }
-})
-
-test('bundle 按 CJS 评估后 default export 是带 setup 和 main 的 Plugin.define', () => {
-  const definition = evaluateBundle()
-  assert.equal(typeof definition?.setup, 'function', 'setup 缺失')
-  assert.equal(typeof definition?.main, 'function', 'main 缺失')
-  assert.equal(definition.i18n?.en?.['settings.title'], 'Loop Recover')
-  assert.ok(definition.i18n?.zh?.['section.basics'], '中文 i18n 缺失')
-})
-
-test('main 的 setOptions 真实写回全局配置文件（路径解析 + 保注释补丁 + 原子写）', async () => {
-  const definition = evaluateBundle()
-  let impl
-  definition.main({
-    provide: (token, i) => {
-      impl = i
+function makeCtx() {
+  const registered = { settingsPages: [] }
+  const rpcCalls = []
+  const editors = []
+  const ctx = {
+    CreateSignal: () => ({ Fire: () => {}, Version: () => 0 }),
+    CreateEditor: (initial = '') => {
+      let text = initial
+      const editor = { Text: () => text, SetText: (s) => { text = s }, Version: () => 0 }
+      editors.push(editor)
+      return editor
     },
-    log: { write() {} },
+    GetService: (name) => {
+      if (name === 'Server') {
+        return {
+          RpcAsync: async (rpcId, method, input) => {
+            rpcCalls.push({ rpcId, method, input })
+            if (method === 'getOptions') return { ok: true, json: { options: {}, path: '/tmp/x' } }
+            return { ok: true, json: {} }
+          },
+        }
+      }
+      if (name === 'Toast') return { Error: () => {}, Success: () => {} }
+      if (name === 'I18n') return { Locale: () => ({ tag: 'zh-CN' }) }
+      throw new Error(`unexpected service: ${name}`)
+    },
+    AddSettingsPage: (spec) => { registered.settingsPages.push(spec); return {} },
+    Disposing: { Connect: () => {} },
+  }
+  // task 是 bundle 读取的全局——注入
+  globalThis.task = { spawn: (fn, ...args) => { void fn(...args) } }
+  return { ctx, registered, rpcCalls, editors }
+}
+
+test('bundle 求值：setup 注册 AddSettingsPage，render 产生节点树', () => {
+  const { setup } = evaluateBundle()
+  assert.equal(typeof setup, 'function', 'defineWindow 未捕获到 setup')
+  const { ctx, registered } = makeCtx()
+  setup(ctx)
+  assert.equal(registered.settingsPages.length, 1, 'AddSettingsPage 未注册')
+  const spec = registered.settingsPages[0]
+  assert.equal(spec.id, 'loop-recover')
+  assert.equal(typeof spec.render, 'function')
+  // 渲染真实跑一遍：loading 态（options 未就位）不应抛错
+  const view = { Memo: (k, v, b) => b(), Handler: (cb) => cb }
+  const node = spec.render(view, {})
+  assert.ok(node && node.__ui, 'render 未产生 ui 节点')
+})
+
+test('RPC 写回：setOptions 保注释补丁 + getOptions 回路', async () => {
+  let handlers
+  const ok = await registerLoopRecoverRpc({
+    rpc: {
+      register: async (def, h) => {
+        assert.equal(def.id, 'loop-recover')
+        handlers = h
+      },
+    },
   })
-  assert.ok(impl?.setOptions, 'ConfigIpc 未被 provide')
+  assert.equal(ok, true, 'rpc 注册未生效')
+  assert.ok(handlers?.setOptions && handlers?.getOptions, 'handlers 缺失')
 
   const dir = mkdtempSync(join(tmpdir(), 'lr-cfg-'))
   const file = join(dir, 'opencode.json')
@@ -103,12 +135,13 @@ test('main 的 setOptions 真实写回全局配置文件（路径解析 + 保注
 
   process.env.OPENCODE_CONFIG_DIR = dir
   try {
-    assert.equal(await impl.configPath(), file)
-    // getOptions 读到文件里的真值
-    assert.deepEqual(await impl.getOptions(), {})
-    await impl.setOptions({ mode: 'observe', thresholds: { minPeriod: 4 } })
-    // 写后读回路：getOptions 应返回刚写入的 options
-    assert.deepEqual(await impl.getOptions(), { mode: 'observe', thresholds: { minPeriod: 4 } })
+    const before = await handlers.getOptions({})
+    assert.deepEqual(before.options ?? before, {})
+    await handlers.setOptions({ patch: { mode: 'observe', thresholds: { minPeriod: 4 } } })
+    const after = await handlers.getOptions({})
+    const opts = after.options ?? after
+    assert.equal(opts.mode, 'observe')
+    assert.equal(opts.thresholds?.minPeriod, 4)
   } finally {
     delete process.env.OPENCODE_CONFIG_DIR
   }
@@ -117,4 +150,20 @@ test('main 的 setOptions 真实写回全局配置文件（路径解析 + 保注
   assert.match(text, /user comment/, '注释应保留')
   assert.match(text, /"mode": "observe"/)
   assert.match(text, /"minPeriod": 4/)
+})
+
+test('RPC 输入验证：危险键与非法形状被拒', async () => {
+  let handlers
+  await registerLoopRecoverRpc({ rpc: { register: async (def, h) => { handlers = h } } })
+  const dir = mkdtempSync(join(tmpdir(), 'lr-cfg-'))
+  writeFileSync(join(dir, 'opencode.json'), '{ "plugins": ["opencode-loop-recover"] }\n')
+  process.env.OPENCODE_CONFIG_DIR = dir
+  try {
+    // 字面量 __proto__ 是原型语法不产生自有键——真实攻击面是 JSON 线格式，按线格式构造
+    await assert.rejects(() => handlers.setOptions({ patch: JSON.parse('{"__proto__":{"polluted":true}}') }), /unsafe patch key/)
+    await assert.rejects(() => handlers.setOptions({ patch: 'string' }), /plain object/)
+    await assert.rejects(() => handlers.setOptions({}), /plain object/)
+  } finally {
+    delete process.env.OPENCODE_CONFIG_DIR
+  }
 })

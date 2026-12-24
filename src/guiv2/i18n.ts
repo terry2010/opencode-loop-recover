@@ -33,6 +33,13 @@ export const en: Record<string, string> = {
   'field.temperatureBump': 'Temperature bump',
   'field.temperatureBump.desc': 'Raise temperature by up to this much on the next request after a rescue; 0 disables',
 
+  'settings.retry': 'Retry',
+  'settings.loadFailed': 'Could not load settings',
+  'field.bufferChars': 'Stream buffer window',
+  'field.bufferChars.desc': 'Trailing characters of the stream kept for repetition analysis',
+  'field.rescuePrompt': 'Rescue prompt',
+  'field.rescuePrompt.desc': 'Instruction sent to resume the task after a rescue; empty restores the default',
+
   'detector.periodic': 'Periodic repeats',
   'detector.periodic.desc': 'The same short phrase repeating verbatim at the tail of the stream',
   'detector.ngram': 'N-gram repeats',
@@ -110,6 +117,13 @@ export const zh: Record<string, string> = {
   'field.maxRescues.desc': '同一会话连续救援达到该次数后转入观察模式',
   'field.temperatureBump': '温度扰动',
   'field.temperatureBump.desc': '救援后下一次请求的温度最大上调幅度；0 关闭',
+
+  'settings.retry': '重试',
+  'settings.loadFailed': '设置读取失败',
+  'field.bufferChars': '流缓冲窗口',
+  'field.bufferChars.desc': '保留流尾多少字符用于重复分析',
+  'field.rescuePrompt': '救援提示词',
+  'field.rescuePrompt.desc': '救援后发给模型的续跑指令；留空恢复默认',
 
   'detector.periodic': '周期重复',
   'detector.periodic.desc': '流尾同一短句逐字重复',

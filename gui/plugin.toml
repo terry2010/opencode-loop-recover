@@ -1,0 +1,11 @@
+#:schema plugin.schema.json
+id = "loop-recover"
+name = "Loop Recover"
+version = "0.2.4"
+contract = "1.22"
+description = "repetition-loop guard: detects degenerate model output, prunes it, and resumes the task"
+entry = "init.js"
+
+# 纯视图层：唯一的越权需求是调 server 插件的 RPC（配置写回全局 opencode.json
+# 在 server 半做）。无窗口无网络——设置页住在宿主 Settings 里。
+capabilities = ["server-rpc"]

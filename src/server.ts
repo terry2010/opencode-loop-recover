@@ -12,6 +12,7 @@ import { RescueManager, type RescueOps } from './rescue.ts'
 import { BufferPool } from './buffer.ts'
 import { makeContextHook } from './hooks.ts'
 import { runWatch, WATCHED_TYPES, type EventLike } from './watch.ts'
+import { registerLoopRecoverRpc, type RpcHostCtx } from './rpc.ts'
 
 interface SessionOpsLike {
   interrupt(input: { sessionID: string; resume?: boolean }): Promise<unknown>
@@ -46,6 +47,12 @@ const plugin: Plugin.Plugin = {
 
     const dir = (ctx as { location?: { directory?: string } }).location?.directory
     log(`setup mode=${cfg.mode} lang=${lang} app=${ctx.app.name}@${ctx.app.version} dir=${dir ?? '?'}`)
+
+    // 设置页的配置写回通道（Psychoscript GUI 无 fs 权限，骑此 RPC）。
+    // 注册失败不拖垮 server 入口——检测/救援主功能与 GUI 存活性解耦。
+    void registerLoopRecoverRpc(ctx as unknown as RpcHostCtx)
+      .then((ok) => log(`rpc registration: ${ok ? 'ok' : 'host has no rpc domain'}`))
+      .catch((cause) => log(`rpc registration failed: ${cause}`))
 
     const ops: RescueOps = {
       interrupt: (sessionID) => ctx.session.interrupt({ sessionID }),

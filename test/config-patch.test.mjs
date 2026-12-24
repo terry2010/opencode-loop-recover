@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { patchPluginOptions, mergeOptions, isOwnSpec, PACKAGE_NAME } from '../src/gui/config-patch.ts'
+import { patchPluginOptions, mergeOptions, isOwnSpec, PACKAGE_NAME } from '../src/config-patch.ts'
 
 test('isOwnSpec 识别本包的各种 spec 形式', () => {
   assert.equal(isOwnSpec(PACKAGE_NAME), true)

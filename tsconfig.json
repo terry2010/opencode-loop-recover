@@ -13,5 +13,5 @@
     "sourceMap": false
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["src/gui.tsx", "src/gui/**"]
+  "exclude": ["src/guiv2/**"]
 }

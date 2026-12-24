@@ -6,13 +6,14 @@
   "exports": {
     "./server": "./dist/server.js",
     ".": "./dist/server.js",
-    "./gui-experimental": "./dist/gui-experimental.cjs",
+    "./gui-experimental": "./gui/plugin.toml",
     "./detect/detector": "./dist/detect/detector.js",
     "./detect/intent": "./dist/detect/intent.js",
     "./package.json": "./package.json"
   },
   "files": [
     "dist",
+    "gui",
     "src",
     "README.md",
     "README.zh-CN.md",
@@ -22,7 +23,7 @@
     "node": ">=22.18.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && tsc -p tsconfig.gui.json --noEmit && vite build",
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.gui.json --noEmit && node build.gui.mjs",
     "test": "node --test test/*.test.mjs",
     "check": "node --input-type=module -e \"import('./dist/server.js').then(m => { const d = m.default; if (!d || !d.id || typeof d.setup !== 'function') throw new Error('default {id,setup} 缺失'); console.log('OK', d.id) })\"",
     "prepublishOnly": "npm run build"
@@ -43,13 +44,12 @@
     "@opencode/plugin": "^2.2.5"
   },
   "devDependencies": {
-    "@opencode/plugin": "^2.2.5",
+    "@opencode/plugin": "^2.6.6",
     "@types/node": "^26.6.6",
-    "effect": "^4.0.6",
-    "jsonc-parser": "^3.3.1",
-    "solid-js": "^1.9.18",
     "typescript": "5.9",
-    "vite": "^8.3.5",
-    "vite-plugin-solid": "^2.11.15"
+    "esbuild": "^0.25.0"
+  },
+  "dependencies": {
+    "jsonc-parser": "^3.3.1"
   }
 }
