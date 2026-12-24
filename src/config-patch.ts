@@ -72,15 +72,19 @@ export function mergeOptions(
   return out
 }
 
-/** 从配置文件文本读出本插件当前的 options；文档非法或没有本包 entry 时返回 {}。 */
+/** 从配置文件文本读出本插件当前的 options；文档非法或没有本包 entry 时返回 {}。
+ * 多条 matching entry 时合并全部 options（与写入侧折叠语义一致）。 */
 export function readPluginOptions(text: string): Record<string, unknown> {
   const errors: ParseError[] = []
   const config: unknown = parse(text, errors, { allowTrailingComma: true })
   if (errors.length || typeof config !== 'object' || config === null || Array.isArray(config)) return {}
   const plugins = (config as Record<string, unknown>).plugins
   if (!Array.isArray(plugins)) return {}
-  const entry = plugins.find((item) => isOwnSpec(entrySpec(item)))
-  return entry ? { ...entryOptions(entry) } : {}
+  let merged: Record<string, unknown> = {}
+  for (const item of plugins) {
+    if (isOwnSpec(entrySpec(item))) merged = mergeOptions(merged, entryOptions(item))
+  }
+  return merged
 }
 
 /**
@@ -111,19 +115,53 @@ export function patchPluginOptions(text: string, patch: Record<string, unknown>)
   if (plugins !== undefined && !Array.isArray(plugins)) throw new Error('invalid plugins field')
 
   const list = (plugins ?? []) as readonly unknown[]
-  const index = list.findIndex((entry) => isOwnSpec(entrySpec(entry)))
+
+  // 关键：收集 ALL matching entries。旧版只用 findIndex 更新第一个，其余 stale
+  // entry 仍以各自保留的旧 options（或默认设置）运行 → 多重实例重复检测、级联截断。
+  // 修复：把所有 matching entry 折叠为一个对象 entry，合并它们的 options，
+  // 并移除多余匹配项，保证本包只存在一个实例（且不再 stale）。
+  const matched = list.filter((entry) => isOwnSpec(entrySpec(entry)))
 
   let next: readonly unknown[]
-  if (index < 0) {
+  if (matched.length === 0) {
     next = [...list, { package: PACKAGE_NAME, options: mergeOptions({}, patch) }]
   } else {
-    next = list.map((entry, i) => {
-      if (i !== index) return entry
-      const options = mergeOptions(entryOptions(entry), patch)
-      const spec = entrySpec(entry)
-      if (typeof entry === 'string') return { package: spec, options }
-      return { ...(entry as Record<string, unknown>), options }
-    })
+    const first = matched[0]
+    const spec = entrySpec(first)
+    // 走 mergeOptions 逐条折叠：嵌套对象（thresholds/detectors/intent）按层合并、
+    // null 表示删除；浅 Object.assign 会整块覆盖并丢失前一条的嵌套键。
+    let mergedExisting: Record<string, unknown> = {}
+    for (const entry of matched) {
+      mergedExisting = mergeOptions(mergedExisting, entryOptions(entry))
+    }
+    const options = mergeOptions(mergedExisting, patch)
+
+    // package/options 之外的附加顶层字段也从所有 matching entry 汇合（后者覆盖同名）。
+    const extras: Record<string, unknown> = {}
+    for (const entry of matched) {
+      if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+        const copy = { ...(entry as Record<string, unknown>) }
+        delete copy.package
+        delete copy.options
+        Object.assign(extras, copy)
+      }
+    }
+    const upgraded = typeof first === 'string'
+      ? { ...extras, package: spec as string, options }
+      : { ...(first as Record<string, unknown>), ...extras, options }
+
+    // 按原始顺序重建：首个 matching entry 替换为 upgraded，其余 matching 项跳过，
+    // 非本包 entry 原样保留在原始位置。这样既去重又保留其他 entry 的相对位置。
+    const rebuilt: unknown[] = []
+    let emittedOwn = false
+    for (const entry of list) {
+      if (isOwnSpec(entrySpec(entry))) {
+        if (!emittedOwn) { rebuilt.push(upgraded); emittedOwn = true }
+      } else {
+        rebuilt.push(entry)
+      }
+    }
+    next = rebuilt
   }
 
   const updated = applyEdits(

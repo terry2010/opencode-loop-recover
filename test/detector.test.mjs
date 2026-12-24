@@ -12,6 +12,7 @@ import {
   resolveDetectorOptions,
   DEFAULT_DETECTOR,
 } from '../src/detect/detector.ts'
+import { StreamLoopDetector } from '../src/detect/stream-core.ts'
 
 const pad = (n = 600) => '这是正常的上下文前缀。'.repeat(Math.ceil(n / 9)).slice(0, n)
 
@@ -39,9 +40,12 @@ test('detectPeriodic: 短文本/无周期返回 null', () => {
   assert.equal(detectPeriodic(pad() + 'abcdefghi'), null)
 })
 
-// 用互不相同的句子构造前缀，避免 pad 自身周期性干扰断言
-const varied = (n = 600) =>
-  Array.from({ length: Math.ceil(n / 24) }, (_, i) => `第${i}句：内容各异的正常前缀。`).join('').slice(0, n)
+// 用互不相同的句子构造前缀（长度严格 = n），避免 pad 自身周期性干扰断言
+const varied = (n = 600) => {
+  let out = ''
+  for (let i = 0; out.length < n; i++) out += `第${i}句：内容各异的正常前缀。`
+  return out.slice(0, n)
+}
 
 test('detectPeriodic: 单字符刷屏不命中周期层（distinct 过滤）', () => {
   const spam = varied() + 's'.repeat(500)
@@ -203,4 +207,17 @@ test('StreamLoopDetector: 1M 字符流摊销不卡顿', async () => {
   for (let i = 0; i < 200; i++) d.push(chunk + `#${i}`) // 总量 ~1MB
   const elapsed = Date.now() - t0
   assert.ok(elapsed < 5000, `1M 字符处理耗时 ${elapsed}ms，超过 5s 阈值`)
+})
+
+test('单条截断的长输出（cut mid-URL / mid-sentence）不误判为循环', () => {
+  const full = varied(8000) // 8000 字符各异的正常前缀内容
+  const truncated = full.slice(0, 8000) + '\ncontinued: https://github.com/awesome' // hard-cut mid-URL（模拟 output cap 截断）
+  const plainCut = full.slice(0, 5000) + 'The final note about the ' // mid-sentence cut
+  assert.equal(detectRepetition(truncated), null, '截断尾部不应命中 periodic/ngram/...')
+  assert.equal(detectRepetition(plainCut), null)
+  // 逐 chunk 推入 StreamLoopDetector 同样不误判（模拟流式检测）
+  const d = new StreamLoopDetector({ minLen: 64, checkEvery: 64 })
+  let hit = null
+  for (let i = 0; i < truncated.length; i += 512) hit = d.push(truncated.slice(i, i + 512)) ?? hit
+  assert.equal(hit, null, '流式增量检测对单条截断不应命中')
 })
