@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.3.0
+
+OpenCode ≥ 2.6 compatibility — the desktop settings page is back, and the rescue chain is verified end-to-end against the reworked session engine.
+
+### Desktop GUI
+
+- Settings page rebuilt as a Psychoscript plugin (`plugin.toml`) — the Electron-era GUI was refused by OpenCode 2.6 hosts with a migration warning, leaving no way to edit options outside `opencode.json`. **Settings → Loop Recover** works again, with every option: mode, language, rescue caps, temperature bump, per-detector switches, thresholds.
+- Writes go through a server-plugin RPC channel (the Psychoscript sandbox has no filesystem access) — same semantics as before: comment-preserving JSONC patch, atomic write, config watcher reloads the plugin automatically.
+
+### Compatibility fixes (verified live on 2.6.7, not statically)
+
+- RPC definition now carries `events: {}` — core calls `Object.entries(definition.events)` during registration and threw `TypeError` without it, silently disabling the whole write-back channel.
+- `jsonc-parser` loads lazily — as a static import it made the entire plugin (including repetition detection) fail to load from local paths without `node_modules`. Core protection now has zero runtime dependencies again.
+- Refuses to write options when the plugin entry lives in another config layer (project config, managed preferences, `OPENCODE_CONFIG`) — the old fallback appended a fresh npm entry that produced a duplicate plugin ID, and the newer copy always lost.
+
+### Rescue semantics — verified, no repair needed
+
+- Audited whether interrupted partial output still lands in durable history on the reworked engine: it does. The runner flushes in-flight fragments as `text.ended` even on cancellation, and aborted messages re-enter the next step's model context in full — so unpruned repetition would keep poisoning every subsequent step. The prune → hint → resume chain remains necessary and effective.
+
+### Packaging
+
+- `@opencode/plugin` devrange raised to `^2.6.6`; vite/solid-js/effect dropped (122 packages leave the install tree). Server entry still loads on older hosts — the RPC registration is guarded and degrades gracefully.
+- npm tarball ships `gui/` (compiled `init.js` + manifest) — no build step needed at install time.
+
+### Tests
+
+- Suite rewritten for the new shape: bundle hygiene (no `Symbol()`, no `node:`), sandbox evaluation with render-path execution, RPC round-trip with input validation, config-patch regression — 112 tests green.
+
+
 ## 0.2.4
 
 Detector core synced with dsh-loop-recover 0.3.7 — five-layer detection hardening, reasoning-stream false-positive relief.
