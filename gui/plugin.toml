@@ -1,7 +1,7 @@
 #:schema plugin.schema.json
 id = "loop-recover"
 name = "Loop Recover"
-version = "0.3.0"
+version = "0.3.1"
 contract = "1.22"
 description = "repetition-loop guard: detects degenerate model output, prunes it, and resumes the task"
 entry = "init.js"

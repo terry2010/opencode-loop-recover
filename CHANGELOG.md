@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.1
+
+Duplicate plugin entries are folded into a single instance and config reads/writes now merge options consistently.
+
+### Config patch
+
+- `patchPluginOptions` now folds **all** matching plugin entries into one `{ package, options }` entry instead of updating only the first. Stale duplicates kept running with their old options (multiple instances → repeated detection → cascading interrupt/rescue → truncated output).
+- Options merged across duplicate entries and the incoming patch now go through `mergeOptions` — nested objects (`thresholds`, `detectors`, `intent`) merge by layer; the previous shallow `Object.assign` dropped nested keys.
+- Extra top-level fields from duplicate entries are preserved (later entries override on key collisions); non-matching entries keep their original order.
+- `readPluginOptions` now merges all matching entries' options, matching the write path.
+
+### Tests
+
+- New regressions: multi-entry collapse + option merge, nested merge across duplicate entries, preserved extra fields, merged `readPluginOptions`, and a single truncated long output not misdetected as a loop; the `varied()` test helper now produces exactly the requested length — 117 tests green.
+
 ## 0.3.0
 
 OpenCode ≥ 2.6 compatibility — the desktop settings page is back, and the rescue chain is verified end-to-end against the reworked session engine.
